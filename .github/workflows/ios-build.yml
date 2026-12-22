@@ -34,11 +34,22 @@ jobs:
           sudo xcodebuild -runFirstLaunch
           xcodebuild -version
 
-      - name: Install XcodeGen
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install xcodegen
+      - name: Install pinned XcodeGen binary
+        run: |
+          VERSION="2.49.1"
+          EXPECTED_SHA256="85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
+          ARCHIVE="$RUNNER_TEMP/xcodegen.zip"
+          INSTALL_DIR="$RUNNER_TEMP/xcodegen"
+          curl -fsSL --retry 3 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip" \
+            -o "$ARCHIVE"
+          echo "$EXPECTED_SHA256  $ARCHIVE" | shasum -a 256 -c -
+          mkdir -p "$INSTALL_DIR"
+          unzip -q "$ARCHIVE" -d "$INSTALL_DIR"
+          XCODEGEN_BIN="$(find "$INSTALL_DIR" -type f -name xcodegen -perm -111 -print -quit)"
+          test -n "$XCODEGEN_BIN"
+          echo "$(dirname "$XCODEGEN_BIN")" >> "$GITHUB_PATH"
+          "$XCODEGEN_BIN" --version
 
       - name: Generate Xcode project
         run: xcodegen generate --spec project.yml
