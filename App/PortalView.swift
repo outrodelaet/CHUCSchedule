@@ -5,12 +5,19 @@ struct PortalView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pageText = ""
     @State private var pageURL = "https://www.chuc.ru/newlk/schedule/"
+    @State private var reloadTrigger = 0
     @State private var status = "Войдите в личный кабинет. Когда откроется таблица «Моё расписание», нажмите «Синхронизировать»."
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                CollegeWebView(pageText: $pageText, pageURL: $pageURL)
+                CollegeWebView(reloadTrigger: reloadTrigger) { text, url in
+                    pageText = text
+                    pageURL = url
+                    if !text.isEmpty {
+                        status = "Страница прочитана. Проверьте, что открыта нужная неделя."
+                    }
+                }
 
                 VStack(spacing: 8) {
                     Text(status)
@@ -36,6 +43,16 @@ struct PortalView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Закрыть") { dismiss() }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        pageText = ""
+                        status = "Обновляю страницу портала…"
+                        reloadTrigger += 1
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("Перезагрузить портал")
+                }
             }
         }
     }
@@ -48,11 +65,11 @@ struct PortalView: View {
 }
 
 private struct CollegeWebView: UIViewRepresentable {
-    @Binding var pageText: String
-    @Binding var pageURL: String
+    let reloadTrigger: Int
+    let onPageText: (String, String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(parent: self)
+        Coordinator(reloadTrigger: reloadTrigger, onPageText: onPageText)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -67,47 +84,90 @@ private struct CollegeWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        context.coordinator.parent = self
+        context.coordinator.onPageText = onPageText
+        if context.coordinator.reloadTrigger != reloadTrigger {
+            context.coordinator.reloadTrigger = reloadTrigger
+            uiView.reload()
+        }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
-        var parent: CollegeWebView
+        var reloadTrigger: Int
+        var onPageText: (String, String) -> Void
         weak var webView: WKWebView?
+        private var navigationGeneration = 0
 
-        init(parent: CollegeWebView) {
-            self.parent = parent
+        init(
+            reloadTrigger: Int,
+            onPageText: @escaping (String, String) -> Void
+        ) {
+            self.reloadTrigger = reloadTrigger
+            self.onPageText = onPageText
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            navigationGeneration += 1
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self, weak webView] in
-                guard let self, let webView else { return }
+            let generation = navigationGeneration
+            extractPageText(from: webView, generation: generation, attempt: 0)
+        }
 
-                // Preserve table columns as tab-separated cells. The portal screenshot
-                // shows a real timetable table: time, subject, type, teacher, room.
+        private func extractPageText(
+            from webView: WKWebView,
+            generation: Int,
+            attempt: Int
+        ) {
+            guard generation == navigationGeneration else { return }
+
+            let delays: [TimeInterval] = [0.8, 1.6, 2.8]
+            let delay = delays[min(attempt, delays.count - 1)]
+
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak webView] in
+                guard let self, let webView,
+                      generation == self.navigationGeneration else { return }
+
                 let script = """
                 (() => {
                     const bodyText = document.body ? document.body.innerText : '';
                     const group = bodyText.match(/[А-ЯA-Z]{1,5}-\\d{1,2}-\\d{2,4}/);
-                    const tables = Array.from(document.querySelectorAll('table'));
-                    const rows = tables.flatMap(table =>
-                        Array.from(table.querySelectorAll('tr')).map(row =>
-                            Array.from(row.querySelectorAll('th, td'))
-                                .map(cell => (cell.innerText || cell.textContent || '').trim().replace(/\\s+/g, ' '))
-                                .join('\\t')
-                        )
-                    ).filter(row => row.replace(/\\t/g, '').trim().length > 0);
-                    if (rows.length > 0) {
+                    const selectors = 'table tr, [role="row"], .schedule-row, .table-row, .timetable-row';
+                    const nodes = Array.from(new Set(document.querySelectorAll(selectors)));
+                    const rows = nodes.map(row => {
+                        let cells = Array.from(row.children).filter(cell =>
+                            ['TD', 'TH'].includes(cell.tagName)
+                        );
+                        if (cells.length === 0) {
+                            cells = Array.from(row.querySelectorAll('[role="cell"], [role="columnheader"]'));
+                        }
+                        return cells
+                            .map(cell => (cell.innerText || cell.textContent || '')
+                                .trim().replace(/\\s+/g, ' '))
+                            .join('\\t');
+                    }).filter(row => row.replace(/\\t/g, '').trim().length > 0);
+
+                    if (rows.length > 1) {
                         return (group ? group[0] + '\\n' : '') + rows.join('\\n');
                     }
                     return bodyText;
                 })();
                 """
 
-                webView.evaluateJavaScript(script) { result, _ in
-                    DispatchQueue.main.async {
-                        guard let text = result as? String else { return }
-                        self.parent.pageText = text
-                        self.parent.pageURL = webView.url?.absoluteString ?? ""
+                webView.evaluateJavaScript(script) { [weak self, weak webView] result, _ in
+                    guard let self, let webView,
+                          generation == self.navigationGeneration else { return }
+
+                    if let text = result as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        self.onPageText(text, webView.url?.absoluteString ?? "")
+                    }
+
+                    if attempt + 1 < delays.count {
+                        self.extractPageText(
+                            from: webView,
+                            generation: generation,
+                            attempt: attempt + 1
+                        )
                     }
                 }
             }
