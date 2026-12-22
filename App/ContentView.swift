@@ -1,12 +1,16 @@
 import SwiftUI
 
 struct ContentView: View {
-    @State private var snapshot = ScheduleStore.load()
+    @State private var snapshot = ProcessInfo.processInfo.arguments.contains("--screenshot-demo")
+        ? DemoSchedule.makeSnapshot()
+        : ScheduleStore.load()
     @State private var selectedDate = Date()
     @State private var showPortal = false
     @State private var showSettings = false
     @State private var showWidgetGallery = false
-    @State private var screenshotWidgetSize: String? = nil
+    @State private var screenshotWidgetSize: String? = ProcessInfo.processInfo.arguments
+        .first(where: { $0.hasPrefix("--widget-family=") })
+        .map { String($0.dropFirst("--widget-family=".count)) }
 
     private var dayLessons: [ScheduleLesson] {
         let key = ScheduleStore.dateKey(for: selectedDate)
@@ -16,6 +20,16 @@ struct ContentView: View {
     }
 
     var body: some View {
+        Group {
+            if let screenshotWidgetSize {
+                WidgetGalleryView(snapshot: snapshot, initialSize: screenshotWidgetSize)
+            } else {
+                mainContent
+            }
+        }
+    }
+
+    private var mainContent: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -117,19 +131,6 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showWidgetGallery) {
                 WidgetGalleryView(snapshot: snapshot, initialSize: screenshotWidgetSize)
-            }
-            .onAppear {
-                let arguments = ProcessInfo.processInfo.arguments
-                if arguments.contains("--screenshot-demo") {
-                    let demo = DemoSchedule.makeSnapshot()
-                    ScheduleStore.save(demo)
-                    snapshot = demo
-                }
-                if arguments.contains("--screenshot-widgets") {
-                    screenshotWidgetSize = arguments.first(where: { $0.hasPrefix("--widget-family=") })
-                        .map { String($0.dropFirst("--widget-family=".count)) }
-                    showWidgetGallery = true
-                }
             }
         }
     }
