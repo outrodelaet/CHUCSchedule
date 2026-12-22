@@ -14,41 +14,69 @@ enum ScheduleParser {
         let group = detectedGroup(in: lines) ?? "Моё расписание"
 
         var currentDateKey: String?
-        var current: Draft?
+        var draft: Draft?
         var lessons: [ScheduleLesson] = []
 
         func finishDraft() {
-            guard let draft = current,
-                  let dateKey = draft.dateKey,
-                  let subject = draft.subject,
+            guard let item = draft,
+                  let dateKey = item.dateKey,
+                  let subject = item.subject?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !subject.isEmpty else { return }
 
             lessons.append(ScheduleLesson(
                 dateKey: dateKey,
-                startTime: draft.startTime,
-                endTime: draft.endTime,
+                startTime: item.startTime,
+                endTime: item.endTime,
                 subject: subject,
-                room: draft.room ?? "Не указана",
-                teacher: draft.teacher ?? "Не указан",
-                lessonType: draft.lessonType ?? ""
+                room: item.room ?? "Не указана",
+                teacher: item.teacher ?? "Не указан",
+                lessonType: item.lessonType ?? ""
             ))
         }
 
         for line in lines {
-            if let date = dayDate(from: line, year: year) {
+            let cells = line.contains("\t")
+                ? line.split(separator: "\t", omittingEmptySubsequences: false)
+                    .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                : [line]
+
+            let nonEmptyCells = cells.filter { !$0.isEmpty }
+            let dateCandidate = nonEmptyCells.first ?? line
+
+            if let date = dayDate(from: dateCandidate, year: year) {
                 finishDraft()
-                current = nil
+                draft = nil
                 currentDateKey = date
                 continue
             }
 
-            if let time = parseTimeLine(line) {
+            // Real portal table: time, discipline, type, teacher, room.
+            if cells.count >= 2, let time = parseClock(cells[0]) {
                 finishDraft()
-                current = Draft(
+                let lesson = ScheduleLesson(
+                    dateKey: currentDateKey ?? "",
+                    startTime: time,
+                    endTime: nil,
+                    subject: cells[safe: 1] ?? "Занятие",
+                    room: cells[safe: 4].flatMap { $0.isEmpty ? nil : $0 } ?? "Не указана",
+                    teacher: cells[safe: 3].flatMap { $0.isEmpty ? nil : $0 } ?? "Не указан",
+                    lessonType: cells[safe: 2] ?? ""
+                )
+                if !lesson.dateKey.isEmpty && lesson.subject != "Занятие" {
+                    lessons.append(lesson)
+                }
+                draft = nil
+                continue
+            }
+
+            // Also support table cells flattened into one item per text line.
+            if let time = parseClock(line) {
+                finishDraft()
+                draft = Draft(
                     dateKey: currentDateKey,
-                    startTime: time.start,
-                    endTime: time.end,
-                    subject: time.trailingText.isEmpty ? nil : time.trailingText,
+                    startTime: time,
+                    endTime: nil,
+                    subject: nil,
                     room: nil,
                     teacher: nil,
                     lessonType: nil
@@ -56,36 +84,26 @@ enum ScheduleParser {
                 continue
             }
 
-            guard current != nil else { continue }
-            let lower = line.lowercased()
+            guard draft != nil, !isNoise(line), !isHeader(line) else { continue }
 
-            if lower.hasPrefix("преподаватель") {
-                current?.teacher = line.components(separatedBy: ":")
-                    .dropFirst()
-                    .joined(separator: ":")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.localizedCaseInsensitiveHasPrefix("преподаватель") {
+                draft?.teacher = valueAfterColon(line)
                 continue
             }
 
-            if isNoise(line) { continue }
-
-            if let activity = activityType(in: line) {
-                current?.lessonType = activity.type
-                let roomPart = String(line[..<activity.range.lowerBound])
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !roomPart.isEmpty { current?.room = roomPart }
+            if let type = activityType(in: line) {
+                draft?.lessonType = type
                 continue
             }
 
-            if current?.room == nil && looksLikeRoom(line) {
-                current?.room = line
-                continue
-            }
-
-            if current?.subject == nil {
-                current?.subject = line
-            } else if current?.room == nil && line.count < 30 && !line.contains(":") {
-                current?.room = line
+            if draft?.subject == nil {
+                draft?.subject = line
+            } else if draft?.teacher == nil && looksLikeTeacher(line) {
+                draft?.teacher = line
+            } else if draft?.room == nil && looksLikeRoom(line) {
+                draft?.room = line
+            } else if draft?.teacher == nil {
+                draft?.teacher = line
             }
         }
 
@@ -99,8 +117,8 @@ enum ScheduleParser {
             }
 
         let status = unique.isEmpty
-            ? "Страница открыта, но занятия не распознаны. Нужна проверка структуры страницы портала."
-            : "Загружено занятий: \(unique.count). Окончание пары рассчитывается по настройке длительности, если сайт его не показывает."
+            ? "Страница открыта, но занятия не распознаны. Проверьте, что открыта таблица «Моё расписание»."
+            : "Загружено занятий: \(unique.count). Данные взяты из таблицы личного кабинета."
 
         return ScheduleSnapshot(
             groupName: group,
@@ -134,19 +152,22 @@ enum ScheduleParser {
     private static func dayDate(from line: String, year: Int) -> String? {
         let days = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
         let lower = line.lowercased()
-        guard days.contains(where: { lower.hasPrefix($0) }) else { return nil }
+        guard days.contains(where: { lower.contains($0) }) else { return nil }
 
-        guard let regex = try? NSRegularExpression(pattern: #"(\d{1,2})\.(\d{1,2})"#),
+        let pattern = #"(?<!\d)(\d{1,2})\.(\d{1,2})\.(\d{4})(?!\d)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
               let dayRange = Range(match.range(at: 1), in: line),
               let monthRange = Range(match.range(at: 2), in: line),
+              let yearRange = Range(match.range(at: 3), in: line),
               let day = Int(line[dayRange]),
-              let month = Int(line[monthRange]) else {
+              let month = Int(line[monthRange]),
+              let actualYear = Int(line[yearRange]) else {
             return nil
         }
 
         var components = DateComponents()
-        components.year = year
+        components.year = actualYear == 0 ? year : actualYear
         components.month = month
         components.day = day
 
@@ -154,43 +175,41 @@ enum ScheduleParser {
         return ScheduleStore.dateKey(for: date)
     }
 
-    private static func parseTimeLine(_ line: String) -> (start: String, end: String?, trailingText: String)? {
-        let pattern = #"^(\d{1,2}):([0-5]\d)(?:\s*[-–—]\s*(\d{1,2}):([0-5]\d))?(?:\s+(.+))?$"#
+    private static func parseClock(_ line: String) -> String? {
+        let pattern = #"^(\d{1,2}):([0-5]\d)$"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else {
+              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let hourRange = Range(match.range(at: 1), in: line),
+              let minuteRange = Range(match.range(at: 2), in: line),
+              let hour = Int(line[hourRange]),
+              let minute = Int(line[minuteRange]),
+              (0...23).contains(hour) else {
             return nil
         }
-
-        func group(_ index: Int) -> String? {
-            guard index < match.numberOfRanges,
-                  let range = Range(match.range(at: index), in: line) else { return nil }
-            return String(line[range])
-        }
-
-        guard let hour = group(1), let minute = group(2) else { return nil }
-        let start = String(format: "%02d:%02d", Int(hour) ?? 0, Int(minute) ?? 0)
-
-        var end: String?
-        if let endHour = group(3), let endMinute = group(4) {
-            end = String(format: "%02d:%02d", Int(endHour) ?? 0, Int(endMinute) ?? 0)
-        }
-
-        return (start, end, group(5) ?? "")
+        return String(format: "%02d:%02d", hour, minute)
     }
 
-    private static func activityType(in line: String) -> (type: String, range: Range<String.Index>)? {
-        let types = ["консультация", "практика", "экзамен", "лекция", "зачёт", "зачет", "лабораторная"]
-        for type in types {
-            if let range = line.range(of: type, options: [.caseInsensitive]) {
-                return (String(line[range]), range)
-            }
-        }
-        return nil
+    private static func activityType(in line: String) -> String? {
+        let types = [
+            "консультация", "практика", "экзамен", "лекция",
+            "зачёт", "зачет", "лабораторная", "зачёт / экзамен / аттестация"
+        ]
+        return types.first { line.localizedCaseInsensitiveContains($0) }
     }
 
     private static func looksLikeRoom(_ line: String) -> Bool {
         let pattern = #"^(ауд\.?\s*)?([0-9]{1,4}[а-яА-Я]?)$|^(спортзал|спортзал №\s*\d+)$"#
         return line.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func looksLikeTeacher(_ line: String) -> Bool {
+        line.range(of: #"[А-ЯЁ][а-яё]+\s+[А-ЯЁ]\.[А-ЯЁ]\."#, options: .regularExpression) != nil
+    }
+
+    private static func isHeader(_ line: String) -> Bool {
+        let lower = line.lowercased()
+        return ["время", "дисциплина", "тип", "преподаватель", "аудитория"]
+            .contains { lower == $0 }
     }
 
     private static func isNoise(_ line: String) -> Bool {
@@ -204,6 +223,13 @@ enum ScheduleParser {
             || lower == "занятий нет"
     }
 
+    private static func valueAfterColon(_ line: String) -> String? {
+        let parts = line.components(separatedBy: ":")
+        guard parts.count > 1 else { return nil }
+        return parts.dropFirst().joined(separator: ":")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private static func firstCapture(_ pattern: String, in text: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
@@ -212,5 +238,17 @@ enum ScheduleParser {
             return nil
         }
         return String(text[range])
+    }
+}
+
+private extension String {
+    func localizedCaseInsensitiveHasPrefix(_ prefix: String) -> Bool {
+        lowercased().hasPrefix(prefix.lowercased())
+    }
+}
+
+private extension Array where Element == String {
+    subscript(safe index: Int) -> String? {
+        indices.contains(index) ? self[index] : nil
     }
 }
