@@ -39,6 +39,14 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Validate Widget Extension Info.plist
+        run: |
+          WIDGET_INFO="build/Build/Products/Debug-iphonesimulator/CHUCSchedule.app/PlugIns/CHUCScheduleWidget.appex/Info.plist"
+          test -f "$WIDGET_INFO"
+          plutil -lint "$WIDGET_INFO"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$WIDGET_INFO" \
+            | grep -Fx "com.apple.widgetkit-extension"
+
       - name: Boot iPhone Simulator
         run: |
           DEVICE_ID=$(python3 - <<'PY'
@@ -64,6 +72,7 @@ jobs:
           )
           echo "SIMULATOR_UDID=$DEVICE_ID" >> "$GITHUB_ENV"
           xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
+          open -a Simulator --args -CurrentDeviceUDID "$DEVICE_ID" || true
           xcrun simctl bootstatus "$DEVICE_ID" -b
           xcrun simctl ui "$DEVICE_ID" appearance dark
           xcrun simctl status_bar "$DEVICE_ID" override \
@@ -74,9 +83,10 @@ jobs:
 
       - name: Install and capture app screen
         run: |
+          set -euxo pipefail
           mkdir -p screenshots
-          xcrun simctl install "$SIMULATOR_UDID" \
-            build/Build/Products/Debug-iphonesimulator/CHUCSchedule.app
+          APP_PATH="build/Build/Products/Debug-iphonesimulator/CHUCSchedule.app"
+          xcrun simctl install "$SIMULATOR_UDID" "$APP_PATH"
           xcrun simctl launch "$SIMULATOR_UDID" \
             com.outro.CHUCSchedule --screenshot-demo
           sleep 5
@@ -85,6 +95,7 @@ jobs:
 
       - name: Capture native SwiftUI widget layouts
         run: |
+          set -euxo pipefail
           for SIZE in small medium large; do
             xcrun simctl terminate "$SIMULATOR_UDID" com.outro.CHUCSchedule || true
             xcrun simctl launch "$SIMULATOR_UDID" \
