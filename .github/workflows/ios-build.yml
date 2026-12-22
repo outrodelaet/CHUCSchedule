@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Keep only the newest CI run for the main branch; older pushes are superseded.
+concurrency:
+  group: chuc-schedule-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-26-intel
@@ -30,6 +35,9 @@ jobs:
           xcodebuild -version
 
       - name: Install XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install xcodegen
 
       - name: Generate Xcode project
