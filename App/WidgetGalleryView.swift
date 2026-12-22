@@ -35,8 +35,14 @@ struct WidgetGalleryView: View {
     }
 
     private var previewDate: Date {
-        let start = Calendar.current.startOfDay(for: Date())
-        return start.addingTimeInterval(11 * 3600 + 50 * 60)
+        var calendar = Calendar.current
+        calendar.firstWeekday = 2
+        let today = calendar.startOfDay(for: Date())
+        let weekday = calendar.component(.weekday, from: today)
+        let daysSinceMonday = (weekday + 5) % 7
+        let monday = calendar.date(byAdding: .day, value: -daysSinceMonday, to: today) ?? today
+        let wednesday = calendar.date(byAdding: .day, value: 2, to: monday) ?? today
+        return calendar.date(bySettingHour: 15, minute: 20, second: 0, of: wednesday) ?? wednesday
     }
 
     private var previewEntry: ScheduleEntry {
