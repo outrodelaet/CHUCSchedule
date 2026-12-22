@@ -32,7 +32,7 @@ struct PortalView: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(pageText.isEmpty)
+                    .disabled(!canSynchronize)
                 }
                 .padding()
                 .background(.bar)
@@ -57,8 +57,19 @@ struct PortalView: View {
         }
     }
 
+    private var canSynchronize: Bool {
+        let value = pageText.lowercased()
+        return value.contains("дисциплина")
+            && value.contains("преподаватель")
+            && value.contains("аудитория")
+    }
+
     private func syncSchedule() {
         let snapshot = ScheduleParser.parse(pageText, sourceURL: pageURL)
+        guard !snapshot.lessons.isEmpty else {
+            status = "Таблица не распознана. Убедитесь, что открыто «Моё расписание» и нужная неделя полностью загрузилась."
+            return
+        }
         ScheduleStore.save(snapshot)
         status = snapshot.status
     }
@@ -132,12 +143,19 @@ private struct CollegeWebView: UIViewRepresentable {
                 (() => {
                     const bodyText = document.body ? document.body.innerText : '';
                     const group = bodyText.match(/[А-ЯA-Z]{1,5}-\\d{1,2}-\\d{2,4}/);
-                    const selectors = 'table tr, [role="row"], .schedule-row, .table-row, .timetable-row';
-                    const nodes = Array.from(new Set(document.querySelectorAll(selectors)));
-                    const rows = nodes.map(row => {
-                        let cells = Array.from(row.children).filter(cell =>
-                            ['TD', 'TH'].includes(cell.tagName)
-                        );
+                    const headerWords = ['дисциплина', 'преподаватель', 'аудитория'];
+                    const tables = Array.from(document.querySelectorAll('table'));
+                    const timetable = tables.find(table => {
+                        const text = (table.innerText || '').toLocaleLowerCase();
+                        return headerWords.every(word => text.includes(word));
+                    });
+
+                    const rowNodes = timetable
+                        ? Array.from(timetable.querySelectorAll('tr'))
+                        : Array.from(document.querySelectorAll('[role="row"], .schedule-row, .table-row, .timetable-row'));
+
+                    const rows = rowNodes.map(row => {
+                        let cells = Array.from(row.querySelectorAll('th, td'));
                         if (cells.length === 0) {
                             cells = Array.from(row.querySelectorAll('[role="cell"], [role="columnheader"]'));
                         }
