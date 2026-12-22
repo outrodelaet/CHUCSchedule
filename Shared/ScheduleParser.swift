@@ -5,14 +5,13 @@ enum ScheduleParser {
         let text = rawText
             .replacingOccurrences(of: "\u{00a0}", with: " ")
             .replacingOccurrences(of: "\r", with: "\n")
+
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
         let year = selectedYear(in: lines) ?? Calendar.current.component(.year, from: Date())
-        let group = lines.first(where: { $0.localizedCaseInsensitiveContains("групп") })?
-            .replacingOccurrences(of: "Группа", with: "", options: .caseInsensitive)
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let group = detectedGroup(in: lines) ?? "Моё расписание"
 
         var currentDateKey: String?
         var current: Draft?
@@ -61,7 +60,9 @@ enum ScheduleParser {
             let lower = line.lowercased()
 
             if lower.hasPrefix("преподаватель") {
-                current?.teacher = line.components(separatedBy: ":").dropFirst().joined(separator: ":")
+                current?.teacher = line.components(separatedBy: ":")
+                    .dropFirst()
+                    .joined(separator: ":")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 continue
             }
@@ -90,7 +91,8 @@ enum ScheduleParser {
 
         finishDraft()
 
-        let unique = Dictionary(grouping: lessons, by: \.id).compactMap { $0.value.first }
+        let unique = Dictionary(grouping: lessons, by: \.id)
+            .compactMap { $0.value.first }
             .sorted {
                 if $0.dateKey == $1.dateKey { return $0.startMinutes < $1.startMinutes }
                 return $0.dateKey < $1.dateKey
@@ -98,10 +100,10 @@ enum ScheduleParser {
 
         let status = unique.isEmpty
             ? "Страница открыта, но занятия не распознаны. Нужна проверка структуры страницы портала."
-            : "Загружено занятий: \(unique.count). Время окончания пока рассчитывается по настройке длительности пары."
+            : "Загружено занятий: \(unique.count). Окончание пары рассчитывается по настройке длительности, если сайт его не показывает."
 
         return ScheduleSnapshot(
-            groupName: group.isEmpty ? "Моё расписание" : group,
+            groupName: group,
             lessons: unique,
             updatedAt: Date(),
             sourceURL: sourceURL,
@@ -119,6 +121,11 @@ enum ScheduleParser {
         var lessonType: String?
     }
 
+    private static func detectedGroup(in lines: [String]) -> String? {
+        let pattern = #"^[А-ЯA-Z]{1,5}-\d{1,2}-\d{2,4}$"#
+        return lines.first { $0.range(of: pattern, options: .regularExpression) != nil }
+    }
+
     private static func selectedYear(in lines: [String]) -> Int? {
         let pattern = #"\d{1,2}\.\d{1,2}\s*[—–-]\s*\d{1,2}\.\d{1,2}\.(\d{4})"#
         return firstCapture(pattern, in: lines.joined(separator: " ")).flatMap(Int.init)
@@ -129,13 +136,20 @@ enum ScheduleParser {
         let lower = line.lowercased()
         guard days.contains(where: { lower.hasPrefix($0) }) else { return nil }
 
-        guard let match = firstCapture(#"(\d{1,2})\.(\d{1,2})"#, in: line) else { return nil }
-        let parts = match.split(separator: ".").compactMap { Int($0) }
-        guard parts.count == 2 else { return nil }
+        guard let regex = try? NSRegularExpression(pattern: #"(\d{1,2})\.(\d{1,2})"#),
+              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let dayRange = Range(match.range(at: 1), in: line),
+              let monthRange = Range(match.range(at: 2), in: line),
+              let day = Int(line[dayRange]),
+              let month = Int(line[monthRange]) else {
+            return nil
+        }
+
         var components = DateComponents()
         components.year = year
-        components.month = parts[1]
-        components.day = parts[0]
+        components.month = month
+        components.day = day
+
         guard let date = Calendar.current.date(from: components) else { return nil }
         return ScheduleStore.dateKey(for: date)
     }
@@ -143,7 +157,9 @@ enum ScheduleParser {
     private static func parseTimeLine(_ line: String) -> (start: String, end: String?, trailingText: String)? {
         let pattern = #"^(\d{1,2}):([0-5]\d)(?:\s*[-–—]\s*(\d{1,2}):([0-5]\d))?(?:\s+(.+))?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
+              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else {
+            return nil
+        }
 
         func group(_ index: Int) -> String? {
             guard index < match.numberOfRanges,
@@ -151,20 +167,21 @@ enum ScheduleParser {
             return String(line[range])
         }
 
-        guard let h = group(1), let m = group(2) else { return nil }
-        let start = String(format: "%02d:%02d", Int(h) ?? 0, Int(m) ?? 0)
+        guard let hour = group(1), let minute = group(2) else { return nil }
+        let start = String(format: "%02d:%02d", Int(hour) ?? 0, Int(minute) ?? 0)
+
         var end: String?
-        if let eh = group(3), let em = group(4) {
-            end = String(format: "%02d:%02d", Int(eh) ?? 0, Int(em) ?? 0)
+        if let endHour = group(3), let endMinute = group(4) {
+            end = String(format: "%02d:%02d", Int(endHour) ?? 0, Int(endMinute) ?? 0)
         }
+
         return (start, end, group(5) ?? "")
     }
 
     private static func activityType(in line: String) -> (type: String, range: Range<String.Index>)? {
         let types = ["консультация", "практика", "экзамен", "лекция", "зачёт", "зачет", "лабораторная"]
-        let lower = line.lowercased()
         for type in types {
-            if let range = lower.range(of: type) {
+            if let range = line.range(of: type, options: [.caseInsensitive]) {
                 return (String(line[range]), range)
             }
         }
@@ -178,9 +195,12 @@ enum ScheduleParser {
 
     private static func isNoise(_ line: String) -> Bool {
         let lower = line.lowercased()
-        return lower.contains("http://") || lower.contains("https://")
-            || lower.contains("страница") || lower.contains("выбранная неделя")
-            || lower.contains("моё расписание") || lower.contains("мое расписание")
+        return lower.contains("http://")
+            || lower.contains("https://")
+            || lower.contains("страница")
+            || lower.contains("выбранная неделя")
+            || lower.contains("моё расписание")
+            || lower.contains("мое расписание")
             || lower == "занятий нет"
     }
 
@@ -188,7 +208,9 @@ enum ScheduleParser {
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               match.numberOfRanges > 1,
-              let range = Range(match.range(at: 1), in: text) else { return nil }
+              let range = Range(match.range(at: 1), in: text) else {
+            return nil
+        }
         return String(text[range])
     }
 }
