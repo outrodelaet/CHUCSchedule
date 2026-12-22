@@ -115,8 +115,8 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(lesson.startTime)
                     .font(.headline.monospacedDigit())
-                Text(lesson.endTime ?? "+ длит.")
-                    .font(.caption2)
+                Text(lesson.displayInterval(defaultDuration: ScheduleStore.defaultLessonDuration))
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             .frame(width: 62, alignment: .leading)
