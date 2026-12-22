@@ -21,8 +21,21 @@ private enum PreviewWidgetSize: String, CaseIterable, Identifiable {
         case .large: return .systemLarge
         }
     }
-    var cardWidth: CGFloat { self == .small ? 170 : 350 }
-    var cardHeight: CGFloat { self == .large ? 350 : 170 }
+    // Inner preview size; the surrounding 14pt padding forms the widget card.
+    // These dimensions fit a modern iPhone's home-screen widget column.
+    var cardWidth: CGFloat {
+        switch self {
+        case .small: return 142
+        case .medium, .large: return 306
+        }
+    }
+
+    var cardHeight: CGFloat {
+        switch self {
+        case .small, .medium: return 142
+        case .large: return 320
+        }
+    }
 }
 
 struct WidgetGalleryView: View {
