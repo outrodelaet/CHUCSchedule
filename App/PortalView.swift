@@ -5,30 +5,27 @@ struct PortalView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pageText = ""
     @State private var pageURL = "https://www.chuc.ru/newlk/schedule/"
-    @State private var status = "Войди в личный кабинет. Когда откроется расписание, нажми «Синхронизировать»."
-    @State private var isSaving = false
+    @State private var status = "Войдите в личный кабинет. Когда откроется таблица «Моё расписание», нажмите «Синхронизировать»."
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 CollegeWebView(pageText: $pageText, pageURL: $pageURL)
+
                 VStack(spacing: 8) {
                     Text(status)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+
                     Button {
                         syncSchedule()
                     } label: {
-                        if isSaving {
-                            ProgressView().frame(maxWidth: .infinity)
-                        } else {
-                            Label("Синхронизировать расписание", systemImage: "arrow.down.doc")
-                                .frame(maxWidth: .infinity)
-                        }
+                        Label("Синхронизировать расписание", systemImage: "arrow.down.doc")
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(pageText.isEmpty || isSaving)
+                    .disabled(pageText.isEmpty)
                 }
                 .padding()
                 .background(.bar)
@@ -44,11 +41,9 @@ struct PortalView: View {
     }
 
     private func syncSchedule() {
-        isSaving = true
         let snapshot = ScheduleParser.parse(pageText, sourceURL: pageURL)
         ScheduleStore.save(snapshot)
         status = snapshot.status
-        isSaving = false
     }
 }
 
@@ -86,12 +81,33 @@ private struct CollegeWebView: UIViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self, weak webView] in
                 guard let self, let webView else { return }
-                webView.evaluateJavaScript("document.body ? document.body.innerText : ''") { result, _ in
+
+                // Preserve table columns as tab-separated cells. The portal screenshot
+                // shows a real timetable table: time, subject, type, teacher, room.
+                let script = """
+                (() => {
+                    const bodyText = document.body ? document.body.innerText : '';
+                    const group = bodyText.match(/[А-ЯA-Z]{1,5}-\\d{1,2}-\\d{2,4}/);
+                    const tables = Array.from(document.querySelectorAll('table'));
+                    const rows = tables.flatMap(table =>
+                        Array.from(table.querySelectorAll('tr')).map(row =>
+                            Array.from(row.querySelectorAll('th, td'))
+                                .map(cell => (cell.innerText || cell.textContent || '').trim().replace(/\\s+/g, ' '))
+                                .join('\\t')
+                        )
+                    ).filter(row => row.replace(/\\t/g, '').trim().length > 0);
+                    if (rows.length > 0) {
+                        return (group ? group[0] + '\\n' : '') + rows.join('\\n');
+                    }
+                    return bodyText;
+                })();
+                """
+
+                webView.evaluateJavaScript(script) { result, _ in
                     DispatchQueue.main.async {
-                        if let text = result as? String {
-                            self.parent.pageText = text
-                            self.parent.pageURL = webView.url?.absoluteString ?? ""
-                        }
+                        guard let text = result as? String else { return }
+                        self.parent.pageText = text
+                        self.parent.pageURL = webView.url?.absoluteString ?? ""
                     }
                 }
             }
