@@ -5,6 +5,8 @@ struct ContentView: View {
     @State private var selectedDate = Date()
     @State private var showPortal = false
     @State private var showSettings = false
+    @State private var showWidgetGallery = false
+    @State private var screenshotWidgetSize: String? = nil
 
     private var dayLessons: [ScheduleLesson] {
         let key = ScheduleStore.dateKey(for: selectedDate)
@@ -73,6 +75,12 @@ struct ContentView: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
+                        showWidgetGallery = true
+                    } label: {
+                        Image(systemName: "square.grid.2x2")
+                    }
+                    .accessibilityLabel("Предпросмотр виджетов")
+                    Button {
                         showSettings = true
                     } label: {
                         Image(systemName: "gearshape")
@@ -106,6 +114,22 @@ struct ContentView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .presentationDetents([.medium])
+            }
+            .sheet(isPresented: $showWidgetGallery) {
+                WidgetGalleryView(snapshot: snapshot, initialSize: screenshotWidgetSize)
+            }
+            .onAppear {
+                let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("--screenshot-demo") {
+                    let demo = DemoSchedule.makeSnapshot()
+                    ScheduleStore.save(demo)
+                    snapshot = demo
+                }
+                if arguments.contains("--screenshot-widgets") {
+                    screenshotWidgetSize = arguments.first(where: { $0.hasPrefix("--widget-family=") })
+                        .map { String($0.dropFirst("--widget-family=".count)) }
+                    showWidgetGallery = true
+                }
             }
         }
     }

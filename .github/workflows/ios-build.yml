@@ -1,4 +1,4 @@
-name: iOS Cloud Build
+name: iOS Simulator Build and Screenshots
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -39,15 +39,80 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
 
+      - name: Boot iPhone Simulator
+        run: |
+          DEVICE_ID=$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "-j"], text=True
+          ))
+          devices = [
+              d for runtime_devices in data["devices"].values()
+              for d in runtime_devices
+              if d.get("isAvailable") and d.get("name", "").startswith("iPhone")
+          ]
+          devices.sort(key=lambda d: (
+              "iPhone 16 Pro" not in d["name"],
+              "iPhone 16" not in d["name"],
+              d["name"]
+          ))
+          if not devices:
+              print("No available iPhone simulator found", file=sys.stderr)
+              sys.exit(1)
+          print(devices[0]["udid"])
+          PY
+          )
+          echo "SIMULATOR_UDID=$DEVICE_ID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+          xcrun simctl ui "$DEVICE_ID" appearance dark
+          xcrun simctl status_bar "$DEVICE_ID" override \
+            --time "9:41" \
+            --wifiMode active --wifiBars 3 \
+            --cellularMode active --cellularBars 4 \
+            --batteryState charged --batteryLevel 100
+
+      - name: Install and capture app screen
+        run: |
+          mkdir -p screenshots
+          xcrun simctl install "$SIMULATOR_UDID" \
+            build/Build/Products/Debug-iphonesimulator/CHUCSchedule.app
+          xcrun simctl launch "$SIMULATOR_UDID" \
+            com.outro.CHUCSchedule --screenshot-demo
+          sleep 5
+          xcrun simctl io "$SIMULATOR_UDID" screenshot \
+            screenshots/01-app-home.png
+
+      - name: Capture native SwiftUI widget layouts
+        run: |
+          for SIZE in small medium large; do
+            xcrun simctl terminate "$SIMULATOR_UDID" com.outro.CHUCSchedule || true
+            xcrun simctl launch "$SIMULATOR_UDID" \
+              com.outro.CHUCSchedule \
+              --screenshot-demo \
+              --screenshot-widgets \
+              --widget-family="$SIZE"
+            sleep 4
+            xcrun simctl io "$SIMULATOR_UDID" screenshot \
+              "screenshots/02-widget-$SIZE.png"
+          done
+
       - name: Package simulator app
         run: |
           ditto -c -k --sequesterRsrc --keepParent \
             build/Build/Products/Debug-iphonesimulator/CHUCSchedule.app \
             CHUCSchedule-Simulator.zip
 
-      - name: Upload build artifact
+      - name: Upload simulator app
         uses: actions/upload-artifact@v4
         with:
           name: CHUCSchedule-iOS-Simulator
           path: CHUCSchedule-Simulator.zip
+          retention-days: 7
+
+      - name: Upload original simulator screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: CHUCSchedule-Simulator-Screenshots
+          path: screenshots/*.png
           retention-days: 7
