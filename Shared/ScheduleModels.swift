@@ -19,6 +19,12 @@ struct ScheduleLesson: Codable, Identifiable, Hashable {
         return startMinutes + defaultDuration
     }
 
+    func displayInterval(defaultDuration: Int) -> String {
+        let end = endMinutes(defaultDuration: defaultDuration)
+        let endText = String(format: "%02d:%02d", end / 60, end % 60)
+        return "\(startTime)–\(endText)"
+    }
+
     static func minutes(from value: String) -> Int {
         let parts = value.replacingOccurrences(of: ".", with: ":").split(separator: ":")
         guard parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]) else { return 0 }
