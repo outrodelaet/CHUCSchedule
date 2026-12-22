@@ -89,6 +89,17 @@ jobs:
             --cellularMode active --cellularBars 4 \
             --batteryState charged --batteryLevel 100
 
+      - name: Run schedule parser unit tests
+        run: |
+          xcodebuild \
+            -project CHUCSchedule.xcodeproj \
+            -scheme CHUCSchedule \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            test
+
       - name: Install and capture app screen
         run: |
           set -euxo pipefail

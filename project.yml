@@ -49,3 +49,28 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         CODE_SIGN_ENTITLEMENTS: Widget/CHUCScheduleWidget.entitlements
+
+  CHUCScheduleTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: CHUCSchedule
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.outro.CHUCScheduleTests
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  CHUCSchedule:
+    build:
+      targets:
+        CHUCSchedule: all
+        CHUCScheduleWidget: all
+        CHUCScheduleTests: [test]
+    test:
+      targets:
+        - CHUCScheduleTests
