@@ -7,6 +7,7 @@ final class ScheduleParserTests: XCTestCase {
     func testParsesExactCHUCTableColumnsAndWeekdays() {
         // Anonymized fixture following the real CHUC table structure.
         let source = """
+        __CHUC_SCHEDULE_TABLE__
         ИС-1-25
         Время\tДисциплина\tТип\tПреподавательПрепод.\tАудиторияАуд.
         21.12.2026 · Понедельник
