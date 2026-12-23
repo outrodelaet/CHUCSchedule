@@ -1,6 +1,14 @@
 name: iOS Device Package (Unsigned)
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-device-unsigned.yml'
+      - 'project.yml'
+      - 'App/**'
+      - 'Shared/**'
+      - 'Widget/**'
   workflow_dispatch:
 
 permissions:
