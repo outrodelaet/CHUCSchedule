@@ -6,7 +6,7 @@ struct PortalView: View {
     @State private var pageText = ""
     @State private var pageURL = "https://www.chuc.ru/newlk/schedule/"
     @State private var reloadTrigger = 0
-    @State private var status = "Войдите в личный кабинет. Когда откроется таблица «Моё расписание», нажмите «Синхронизировать»."
+    @State private var status = "Войдите в личный кабинет. Когда откроется таблица «Моё расписание», приложение прочитает её."
 
     var body: some View {
         NavigationStack {
@@ -14,9 +14,12 @@ struct PortalView: View {
                 CollegeWebView(reloadTrigger: reloadTrigger) { text, url in
                     pageText = text
                     pageURL = url
-                    if !text.isEmpty {
-                        status = "Страница прочитана. Проверьте, что открыта нужная неделя."
-                    }
+
+                    guard !text.isEmpty else { return }
+                    let preview = ScheduleParser.parse(text, sourceURL: url)
+                    status = preview.lessons.isEmpty
+                        ? "Страница загружена. Откройте нужную неделю расписания."
+                        : "Найдено занятий: \(preview.lessons.count). Проверьте неделю и нажмите «Синхронизировать»."
                 }
 
                 VStack(spacing: 8) {
@@ -67,11 +70,12 @@ struct PortalView: View {
     private func syncSchedule() {
         let snapshot = ScheduleParser.parse(pageText, sourceURL: pageURL)
         guard !snapshot.lessons.isEmpty else {
-            status = "Таблица не распознана. Убедитесь, что открыто «Моё расписание» и нужная неделя полностью загрузилась."
+            status = "Занятия не распознаны. Не изменял сохранённое расписание."
             return
         }
+
         ScheduleStore.save(snapshot)
-        status = snapshot.status
+        status = "Готово: сохранено занятий — \(snapshot.lessons.count). Виджеты обновлены."
     }
 }
 
@@ -139,36 +143,31 @@ private struct CollegeWebView: UIViewRepresentable {
                 guard let self, let webView,
                       generation == self.navigationGeneration else { return }
 
+                // CHUC timetable's actual table structure:
+                // table.lk-data-table.lk-schedule-table.lk-schedule-groups
+                // Each lesson row has five cells: time, subject, type, teacher, room.
+                // Read visible text only; do not copy href values or Teams meeting URLs.
                 let script = """
                 (() => {
                     const bodyText = document.body ? document.body.innerText : '';
                     const group = bodyText.match(/[А-ЯA-Z]{1,5}-\\d{1,2}-\\d{2,4}/);
-                    const headerWords = ['дисциплина', 'преподаватель', 'аудитория'];
-                    const tables = Array.from(document.querySelectorAll('table'));
-                    const timetable = tables.find(table => {
-                        const text = (table.innerText || '').toLocaleLowerCase();
-                        return headerWords.every(word => text.includes(word));
-                    });
+                    const table = document.querySelector(
+                        'table.lk-data-table.lk-schedule-table.lk-schedule-groups'
+                    );
 
-                    const rowNodes = timetable
-                        ? Array.from(timetable.querySelectorAll('tr'))
-                        : Array.from(document.querySelectorAll('[role="row"], .schedule-row, .table-row, .timetable-row'));
+                    if (!table) return bodyText;
 
-                    const rows = rowNodes.map(row => {
-                        let cells = Array.from(row.querySelectorAll('th, td'));
-                        if (cells.length === 0) {
-                            cells = Array.from(row.querySelectorAll('[role="cell"], [role="columnheader"]'));
-                        }
-                        return cells
-                            .map(cell => (cell.innerText || cell.textContent || '')
-                                .trim().replace(/\\s+/g, ' '))
-                            .join('\\t');
-                    }).filter(row => row.replace(/\\t/g, '').trim().length > 0);
+                    const rows = Array.from(table.querySelectorAll('thead tr, tbody tr'))
+                        .map(row => {
+                            const cells = Array.from(row.querySelectorAll(':scope > th, :scope > td'));
+                            return cells
+                                .map(cell => (cell.innerText || cell.textContent || '')
+                                    .trim().replace(/\\s+/g, ' '))
+                                .join('\\t');
+                        })
+                        .filter(row => row.replace(/\\t/g, '').trim().length > 0);
 
-                    if (rows.length > 1) {
-                        return (group ? group[0] + '\\n' : '') + rows.join('\\n');
-                    }
-                    return bodyText;
+                    return (group ? group[0] + '\\n' : '') + rows.join('\\n');
                 })();
                 """
 
@@ -176,7 +175,8 @@ private struct CollegeWebView: UIViewRepresentable {
                     guard let self, let webView,
                           generation == self.navigationGeneration else { return }
 
-                    if let text = result as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    if let text = result as? String,
+                       !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         self.onPageText(text, webView.url?.absoluteString ?? "")
                     }
 
