@@ -1,0 +1,120 @@
+name: iOS Device Package (Unsigned)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chuc-device-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26.5
+        run: sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
+
+      - name: Prepare Xcode
+        run: |
+          sudo xcodebuild -license accept
+          sudo xcodebuild -runFirstLaunch
+          xcodebuild -version
+
+      - name: Install pinned XcodeGen binary
+        run: |
+          VERSION="2.49.1"
+          EXPECTED_SHA256="85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
+          ARCHIVE="$RUNNER_TEMP/xcodegen.zip"
+          INSTALL_DIR="$RUNNER_TEMP/xcodegen"
+          curl -fsSL --retry 3 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip" \
+            -o "$ARCHIVE"
+          echo "$EXPECTED_SHA256  $ARCHIVE" | shasum -a 256 -c -
+          mkdir -p "$INSTALL_DIR"
+          unzip -q "$ARCHIVE" -d "$INSTALL_DIR"
+          XCODEGEN_BIN="$(find "$INSTALL_DIR" -type f -name xcodegen -perm -111 -print -quit)"
+          test -n "$XCODEGEN_BIN"
+          echo "$(dirname "$XCODEGEN_BIN")" >> "$GITHUB_PATH"
+          "$XCODEGEN_BIN" --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build Release for physical iOS devices
+        run: |
+          set -euxo pipefail
+          xcodebuild \
+            -project CHUCSchedule.xcodeproj \
+            -scheme CHUCSchedule \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Validate device app and widget extension
+        run: |
+          set -euxo pipefail
+          APP="build/Build/Products/Release-iphoneos/CHUCSchedule.app"
+          WIDGET="$APP/PlugIns/CHUCScheduleWidget.appex"
+          test -d "$APP"
+          test -d "$WIDGET"
+          plutil -lint "$APP/Info.plist"
+          plutil -lint "$WIDGET/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" "$WIDGET/Info.plist" \
+            | grep -Fx "com.apple.widgetkit-extension"
+
+      - name: Package unsigned IPA
+        run: |
+          set -euxo pipefail
+          rm -rf package
+          mkdir -p package/Payload
+          ditto "build/Build/Products/Release-iphoneos/CHUCSchedule.app" "package/Payload/CHUCSchedule.app"
+          cd package
+          /usr/bin/zip -qry -X ../CHUCSchedule-unsigned.ipa Payload
+          cd ..
+          test -s CHUCSchedule-unsigned.ipa
+          unzip -l CHUCSchedule-unsigned.ipa | grep -F "Payload/CHUCSchedule.app/PlugIns/CHUCScheduleWidget.appex/Info.plist"
+
+      - name: Write signing notes
+        run: |
+          cat > SIGNING-NOTES.txt <<'EOF'
+          CHUC Schedule - unsigned iOS device package
+
+          This IPA was compiled for physical iPhone/iPad devices, but it is NOT signed
+          and cannot be installed directly as-is.
+
+          Before installation, it must be signed with a valid Apple development identity
+          and provisioning profiles for BOTH targets:
+          - com.outro.CHUCSchedule
+          - com.outro.CHUCSchedule.Widget
+
+          The signing profiles must authorize the shared App Group entitlement:
+          group.com.outro.CHUCSchedule
+
+          If the signing method/account cannot provision App Groups for both targets,
+          the app/widget shared schedule storage will not work correctly.
+
+          This is a development build, not an App Store distribution package.
+          EOF
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CHUCSchedule-iOS-Unsigned-IPA
+          path: |
+            CHUCSchedule-unsigned.ipa
+            SIGNING-NOTES.txt
+          retention-days: 7
