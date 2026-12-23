@@ -61,10 +61,7 @@ struct PortalView: View {
     }
 
     private var canSynchronize: Bool {
-        let value = pageText.lowercased()
-        return value.contains("дисциплина")
-            && value.contains("преподаватель")
-            && value.contains("аудитория")
+        pageText.contains("__CHUC_SCHEDULE_TABLE__")
     }
 
     private func syncSchedule() {
@@ -167,7 +164,9 @@ private struct CollegeWebView: UIViewRepresentable {
                         })
                         .filter(row => row.replace(/\\t/g, '').trim().length > 0);
 
-                    return (group ? group[0] + '\\n' : '') + rows.join('\\n');
+                    return '__CHUC_SCHEDULE_TABLE__\\n'
+                        + (group ? group[0] + '\\n' : '')
+                        + rows.join('\\n');
                 })();
                 """
 
