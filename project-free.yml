@@ -1,0 +1,38 @@
+name: CHUCScheduleFree
+options:
+  minimumXcodeGenVersion: "2.49.1"
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  bundleIdPrefix: com.outro
+
+targets:
+  CHUCScheduleFree:
+    type: application
+    platform: iOS
+    sources:
+      - App/CHUCScheduleApp.swift
+      - App/ContentView.swift
+      - App/DemoSchedule.swift
+      - App/PortalView.swift
+      - App/WidgetGalleryView.swift
+      - Shared/ScheduleModels.swift
+      - Shared/ScheduleParser.swift
+      - Shared/ScheduleStore.swift
+      - Shared/WidgetRendering.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.outro.CHUCScheduleFree
+        PRODUCT_NAME: CHUCScheduleFree
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "CHUC Schedule Test"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+
+schemes:
+  CHUCScheduleFree:
+    build:
+      targets:
+        CHUCScheduleFree: all
