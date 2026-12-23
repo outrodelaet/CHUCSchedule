@@ -1,0 +1,115 @@
+name: Free iPhone Test Build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/ios-free-test.yml'
+      - 'project-free.yml'
+      - 'App/**'
+      - 'Shared/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chuc-free-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 26.5
+        run: sudo xcode-select -s /Applications/Xcode_26.5.app/Contents/Developer
+
+      - name: Prepare Xcode
+        run: |
+          sudo xcodebuild -license accept
+          sudo xcodebuild -runFirstLaunch
+          xcodebuild -version
+
+      - name: Install pinned XcodeGen binary
+        run: |
+          VERSION="2.49.1"
+          EXPECTED_SHA256="85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b"
+          ARCHIVE="$RUNNER_TEMP/xcodegen.zip"
+          INSTALL_DIR="$RUNNER_TEMP/xcodegen"
+          curl -fsSL --retry 3 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip" \
+            -o "$ARCHIVE"
+          echo "$EXPECTED_SHA256  $ARCHIVE" | shasum -a 256 -c -
+          mkdir -p "$INSTALL_DIR"
+          unzip -q "$ARCHIVE" -d "$INSTALL_DIR"
+          XCODEGEN_BIN="$(find "$INSTALL_DIR" -type f -name xcodegen -perm -111 -print -quit)"
+          test -n "$XCODEGEN_BIN"
+          echo "$(dirname "$XCODEGEN_BIN")" >> "$GITHUB_PATH"
+          "$XCODEGEN_BIN" --version
+
+      - name: Generate app-only Xcode project
+        run: xcodegen generate --spec project-free.yml
+
+      - name: Build app-only Release for iPhone
+        run: |
+          set -euxo pipefail
+          xcodebuild \
+            -project CHUCScheduleFree.xcodeproj \
+            -scheme CHUCScheduleFree \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build-free \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned app-only IPA
+        run: |
+          set -euxo pipefail
+          APP="build-free/Build/Products/Release-iphoneos/CHUCScheduleFree.app"
+          test -d "$APP"
+          test -f "$APP/Info.plist"
+          plutil -lint "$APP/Info.plist"
+          rm -rf package-free
+          mkdir -p package-free/Payload
+          ditto "$APP" package-free/Payload/CHUCScheduleFree.app
+          cd package-free
+          /usr/bin/zip -qry -X ../CHUCScheduleFree-unsigned.ipa Payload
+          cd ..
+          test -s CHUCScheduleFree-unsigned.ipa
+          unzip -l CHUCScheduleFree-unsigned.ipa | grep -F "Payload/CHUCScheduleFree.app/Info.plist"
+
+      - name: Write install notes
+        run: |
+          cat > FREE-INSTALL-NOTES.txt <<'EOF'
+          CHUC Schedule Test - free Apple ID test build
+
+          This build intentionally excludes the WidgetKit extension and App Group entitlement.
+          It is for testing the app launch and the college portal login only.
+          The in-app widget previews are visual previews, not installed Home Screen widgets.
+
+          The IPA is unsigned. Sign/install it on Windows with a free Apple Account using
+          a supported sideloading tool. Free personal provisioning expires after 7 days
+          and must be refreshed. Keep the same Apple Account and bundle identifier when
+          refreshing so app data can be retained.
+
+          Bundle ID: com.outro.CHUCScheduleFree
+          Minimum iOS: 17.0
+          EOF
+
+      - name: Upload free test IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CHUCSchedule-Free-iPhone-Test
+          path: |
+            CHUCScheduleFree-unsigned.ipa
+            FREE-INSTALL-NOTES.txt
+          retention-days: 7
